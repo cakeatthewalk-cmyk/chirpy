@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/cakeatthewalk-cmyk/chirpy.git/internal/database"
 	"github.com/joho/godotenv"
 	_ "github.com/lib/pq"
@@ -19,6 +21,7 @@ import (
 type apiConfig struct {
 	fileserverHits atomic.Int32
 	Queries        *database.Queries
+	Platform       string
 }
 
 type chirp struct {
@@ -27,6 +30,16 @@ type chirp struct {
 
 type returnVals struct {
 	CleanedBody string `json:"cleaned_body"`
+}
+type parameters struct {
+	Email string `json:"email"`
+}
+
+type User struct {
+	ID        uuid.UUID `json:"id"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+	Email     string    `json:"email"`
 }
 
 func main() {
@@ -44,11 +57,13 @@ func main() {
 
 	cfg := apiConfig{}
 	cfg.Queries = database.New(db)
+	cfg.Platform = os.Getenv("PLATFORM")
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/healthz", handleHealth)
 	mux.HandleFunc("GET /admin/metrics", cfg.handleMetrics)
 	mux.HandleFunc("POST /api/validate_chirp", handleValidateChirp)
 	mux.HandleFunc("POST /admin/reset", cfg.handleReset)
+	mux.HandleFunc("POST /api/users", cfg.handleAddUser)
 	hdl := http.StripPrefix("/app", cfg.middlewareMetricsInc(http.FileServer(http.Dir("."))))
 	mux.Handle("/app/", hdl)
 	server := http.Server{
@@ -87,8 +102,39 @@ func (cfg *apiConfig) handleMetrics(w http.ResponseWriter, req *http.Request) {
 	w.Write([]byte(html))
 }
 
+func (cfg *apiConfig) handleAddUser(w http.ResponseWriter, req *http.Request) {
+	decoder := json.NewDecoder(req.Body)
+	params := parameters{}
+
+	err := decoder.Decode(&params)
+
+	if err != nil {
+		respondWithError(w, 500, "Something went wrong")
+		return
+	}
+
+	user, err := cfg.Queries.CreateUser(req.Context(), params.Email)
+	if err != nil {
+		respondWithError(w, 500, "something went wrong")
+		return
+	}
+	MyUser := User{ID: uuid.UUID(user.ID), CreatedAt: user.CreatedAt, UpdatedAt: user.UpdatedAt, Email: user.Email}
+	respondWithJSON(w, 201, MyUser)
+}
+
 func (cfg *apiConfig) handleReset(w http.ResponseWriter, req *http.Request) {
+	if cfg.Platform != "dev" {
+		respondWithError(w, 403, "forbidden")
+		return
+	}
+
+	err := cfg.Queries.DeleteEveryUser(req.Context())
+	if err != nil {
+		respondWithError(w, 500, "could not delete")
+		return
+	}
 	cfg.fileserverHits.Store(0)
+	w.WriteHeader(http.StatusOK)
 }
 
 func handleValidateChirp(w http.ResponseWriter, req *http.Request) {
