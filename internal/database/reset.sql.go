@@ -10,7 +10,7 @@ import (
 )
 
 const deleteEveryUser = `-- name: DeleteEveryUser :exec
-truncate table users
+delete from users
 `
 
 func (q *Queries) DeleteEveryUser(ctx context.Context) error {

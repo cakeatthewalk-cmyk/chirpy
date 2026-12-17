@@ -25,7 +25,16 @@ type apiConfig struct {
 }
 
 type chirp struct {
-	Body string `json:"body"`
+	Body   string    `json:"body"`
+	UserID uuid.UUID `json:"user_id"`
+}
+
+type CreatedChirp struct {
+	ID        uuid.UUID `json:"id"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+	Body      string    `json:"body"`
+	UserID    uuid.UUID `json:"user_id"`
 }
 
 type returnVals struct {
@@ -61,9 +70,10 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/healthz", handleHealth)
 	mux.HandleFunc("GET /admin/metrics", cfg.handleMetrics)
-	mux.HandleFunc("POST /api/validate_chirp", handleValidateChirp)
+	//mux.HandleFunc("POST /api/validate_chirp", handleValidateChirp)
 	mux.HandleFunc("POST /admin/reset", cfg.handleReset)
 	mux.HandleFunc("POST /api/users", cfg.handleAddUser)
+	mux.HandleFunc("POST /api/chirps", cfg.handleSendChirp)
 	hdl := http.StripPrefix("/app", cfg.middlewareMetricsInc(http.FileServer(http.Dir("."))))
 	mux.Handle("/app/", hdl)
 	server := http.Server{
@@ -130,6 +140,7 @@ func (cfg *apiConfig) handleReset(w http.ResponseWriter, req *http.Request) {
 
 	err := cfg.Queries.DeleteEveryUser(req.Context())
 	if err != nil {
+		log.Printf("reset error: %v", err)
 		respondWithError(w, 500, "could not delete")
 		return
 	}
@@ -137,14 +148,14 @@ func (cfg *apiConfig) handleReset(w http.ResponseWriter, req *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
-func handleValidateChirp(w http.ResponseWriter, req *http.Request) {
+func (cfg *apiConfig) handleSendChirp(w http.ResponseWriter, req *http.Request) {
 	decoder := json.NewDecoder(req.Body)
 	chirp := chirp{}
 
 	err := decoder.Decode(&chirp)
 
 	if err != nil {
-		respondWithError(w, 500, "Something went wrong")
+		respondWithError(w, 400, "Something went wrong")
 		return
 	}
 
@@ -153,9 +164,21 @@ func handleValidateChirp(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
+	clean := ReplaceBadWords(chirp.Body)
+
+	pars := database.CreateChirpParams{Body: clean, UserID: chirp.UserID}
+
+	c, err := cfg.Queries.CreateChirp(req.Context(), pars)
+	if err != nil {
+		respondWithError(w, 500, "could not create chirp")
+		return
+	}
+	chirpToWrite := CreatedChirp{ID: c.ID, CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt, Body: c.Body, UserID: c.UserID}
+	respondWithJSON(w, 201, chirpToWrite)
+	/* old stuff from validate
 	rv := returnVals{CleanedBody: ReplaceBadWords(chirp.Body)}
 
-	respondWithJSON(w, 200, rv)
+	respondWithJSON(w, 200, rv)*/
 }
 
 func ReplaceBadWords(msg string) string {

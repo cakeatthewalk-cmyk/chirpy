@@ -1,2 +1,2 @@
 -- name: DeleteEveryUser :exec
-truncate table users;
+delete from users;
