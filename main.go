@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/cakeatthewalk-cmyk/chirpy.git/internal/auth"
 	"github.com/cakeatthewalk-cmyk/chirpy.git/internal/database"
 	"github.com/joho/godotenv"
 	_ "github.com/lib/pq"
@@ -73,6 +74,7 @@ func main() {
 	mux.HandleFunc("POST /api/chirps", cfg.handleSendChirp)
 	mux.HandleFunc("GET /api/chirps", cfg.handleRetrieveChirps)
 	mux.HandleFunc("GET /api/chirps/{chirpID}", cfg.handleGetSingleChirp)
+	mux.HandleFunc("POST /api/login", cfg.handleLogin)
 
 	hdl := http.StripPrefix("/app", cfg.middlewareMetricsInc(http.FileServer(http.Dir("."))))
 	mux.Handle("/app/", hdl)
@@ -152,9 +154,52 @@ func (cfg *apiConfig) handleRetrieveChirps(w http.ResponseWriter, req *http.Requ
 	respondWithJSON(w, 200, chirps)
 }
 
+func (cfg *apiConfig) handleLogin(w http.ResponseWriter, req *http.Request) {
+	type parameters struct {
+		Email    string `json:"email"`
+		Password string `json:"password"`
+	}
+	decoder := json.NewDecoder(req.Body)
+	params := parameters{}
+	err := decoder.Decode(&params)
+
+	if err != nil {
+		log.Println("1")
+		respondWithError(w, 401, "Incorrect email or password")
+		return
+	}
+
+	du, err := cfg.Queries.GetPassword(req.Context(), params.Email)
+	if err != nil {
+		log.Println("2")
+		respondWithError(w, 401, "Incorrect email or password")
+		return
+	}
+	log.Printf("%v\n%v\n", du.HashedPassword, params.Password)
+	hp, err := auth.HashPassword(params.Password)
+	if err != nil {
+		respondWithError(w, 403, "could not hash")
+		return
+	}
+	log.Printf("%v\n", hp)
+	ok, err := auth.CheckPasswordHash(params.Password, du.HashedPassword)
+	if err != nil {
+		log.Println("3")
+		respondWithError(w, 401, "Incorrect email or password")
+		return
+	}
+	if !ok {
+		log.Printf("%v\n", ok)
+		respondWithError(w, 401, "Incorrect email or password")
+		return
+	}
+	respondWithJSON(w, 200, User{ID: du.ID, CreatedAt: du.CreatedAt, UpdatedAt: du.UpdatedAt, Email: du.Email})
+}
+
 func (cfg *apiConfig) handleAddUser(w http.ResponseWriter, req *http.Request) {
 	type parameters struct {
-		Email string `json:"email"`
+		Email    string `json:"email"`
+		Password string `json:"password"`
 	}
 	decoder := json.NewDecoder(req.Body)
 	params := parameters{}
@@ -165,8 +210,12 @@ func (cfg *apiConfig) handleAddUser(w http.ResponseWriter, req *http.Request) {
 		respondWithError(w, 500, "Something went wrong")
 		return
 	}
-
-	user, err := cfg.Queries.CreateUser(req.Context(), params.Email)
+	hp, err := auth.HashPassword(params.Password)
+	if err != nil {
+		respondWithError(w, 403, "could not hash")
+	}
+	cuParams := database.CreateUserParams{Email: params.Email, HashedPassword: hp}
+	user, err := cfg.Queries.CreateUser(req.Context(), cuParams)
 	if err != nil {
 		respondWithError(w, 500, "something went wrong")
 		return
