@@ -40,9 +40,6 @@ type CreatedChirp struct {
 type returnVals struct {
 	CleanedBody string `json:"cleaned_body"`
 }
-type parameters struct {
-	Email string `json:"email"`
-}
 
 type User struct {
 	ID        uuid.UUID `json:"id"`
@@ -74,6 +71,9 @@ func main() {
 	mux.HandleFunc("POST /admin/reset", cfg.handleReset)
 	mux.HandleFunc("POST /api/users", cfg.handleAddUser)
 	mux.HandleFunc("POST /api/chirps", cfg.handleSendChirp)
+	mux.HandleFunc("GET /api/chirps", cfg.handleRetrieveChirps)
+	mux.HandleFunc("GET /api/chirps/{chirpID}", cfg.handleGetSingleChirp)
+
 	hdl := http.StripPrefix("/app", cfg.middlewareMetricsInc(http.FileServer(http.Dir("."))))
 	mux.Handle("/app/", hdl)
 	server := http.Server{
@@ -112,7 +112,50 @@ func (cfg *apiConfig) handleMetrics(w http.ResponseWriter, req *http.Request) {
 	w.Write([]byte(html))
 }
 
+func (cfg *apiConfig) handleGetSingleChirp(w http.ResponseWriter, req *http.Request) {
+	chirpIDstring := req.PathValue("chirpID")
+
+	chirpID, err := uuid.Parse(chirpIDstring)
+	if err != nil {
+		respondWithError(w, 403, "invalid request")
+		return
+	}
+
+	dc, err := cfg.Queries.GetSingleChirp(req.Context(), chirpID)
+	if err != nil {
+		respondWithError(w, 404, "chirp not found")
+		return
+	}
+	respondWithJSON(w, 200, CreatedChirp{ID: dc.ID, CreatedAt: dc.CreatedAt, UpdatedAt: dc.UpdatedAt, Body: dc.Body, UserID: dc.UserID})
+}
+
+func (cfg *apiConfig) handleRetrieveChirps(w http.ResponseWriter, req *http.Request) {
+	chirps := []CreatedChirp{}
+
+	dchirps, err := cfg.Queries.RetrieveAllChirps(req.Context())
+	if err != nil {
+		respondWithError(w, 500, "update me")
+		return
+	}
+
+	for _, dc := range dchirps {
+		chirps = append(chirps,
+			CreatedChirp{
+				ID:        dc.ID,
+				CreatedAt: dc.CreatedAt,
+				UpdatedAt: dc.UpdatedAt,
+				Body:      dc.Body,
+				UserID:    dc.UserID,
+			})
+	}
+
+	respondWithJSON(w, 200, chirps)
+}
+
 func (cfg *apiConfig) handleAddUser(w http.ResponseWriter, req *http.Request) {
+	type parameters struct {
+		Email string `json:"email"`
+	}
 	decoder := json.NewDecoder(req.Body)
 	params := parameters{}
 
