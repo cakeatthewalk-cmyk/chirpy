@@ -26,11 +26,6 @@ type apiConfig struct {
 	Secret         string
 }
 
-type chirp struct {
-	Body   string    `json:"body"`
-	UserID uuid.UUID `json:"user_id"`
-}
-
 type CreatedChirp struct {
 	ID        uuid.UUID `json:"id"`
 	CreatedAt time.Time `json:"created_at"`
@@ -39,16 +34,11 @@ type CreatedChirp struct {
 	UserID    uuid.UUID `json:"user_id"`
 }
 
-type returnVals struct {
-	CleanedBody string `json:"cleaned_body"`
-}
-
 type User struct {
 	ID        uuid.UUID `json:"id"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 	Email     string    `json:"email"`
-	Token     string    `json:"token"`
 }
 
 func main() {
@@ -158,10 +148,15 @@ func (cfg *apiConfig) handleRetrieveChirps(w http.ResponseWriter, req *http.Requ
 }
 
 func (cfg *apiConfig) handleLogin(w http.ResponseWriter, req *http.Request) {
+	type response struct {
+		User
+		Token        string `json:"token"`
+		RefreshToken string `json:"refresh_token"`
+	}
+
 	type parameters struct {
-		Email            string `json:"email"`
-		Password         string `json:"password"`
-		ExpiresInSeconds int    `json:"expires_in_seconds"`
+		Email    string `json:"email"`
+		Password string `json:"password"`
 	}
 	decoder := json.NewDecoder(req.Body)
 	params := parameters{}
@@ -188,16 +183,26 @@ func (cfg *apiConfig) handleLogin(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	if params.ExpiresInSeconds <= 0 || params.ExpiresInSeconds > 3600 {
-		params.ExpiresInSeconds = 3600
-	}
-	tk, err := auth.MakeJWT(du.ID, cfg.Secret, time.Duration(params.ExpiresInSeconds)*time.Second)
+	tk, err := auth.MakeJWT(du.ID, cfg.Secret, time.Hour)
 	if err != nil {
 		respondWithError(w, 500, "Could not create token")
 		return
 	}
+	RandoNumbo := auth.MakeRefreshToken()
 
-	respondWithJSON(w, 200, User{ID: du.ID, CreatedAt: du.CreatedAt, UpdatedAt: du.UpdatedAt, Email: du.Email, Token: tk})
+	par := database.CreateRefreshTokenParams{Token: RandoNumbo, UserID: du.ID, ExpiresAt: time.Now().UTC().Add(time.Hour * 24 * 60)}
+	rt, err := cfg.Queries.CreateRefreshToken(req.Context(), par)
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, "Could not create refresh token")
+		return
+	}
+	respondWithJSON(
+		w,
+		200,
+		response{
+			User:         User{ID: du.ID, CreatedAt: du.CreatedAt, UpdatedAt: du.UpdatedAt, Email: du.Email},
+			Token:        tk,
+			RefreshToken: rt.Token})
 }
 
 func (cfg *apiConfig) handleAddUser(w http.ResponseWriter, req *http.Request) {
@@ -205,6 +210,7 @@ func (cfg *apiConfig) handleAddUser(w http.ResponseWriter, req *http.Request) {
 		Email    string `json:"email"`
 		Password string `json:"password"`
 	}
+
 	decoder := json.NewDecoder(req.Body)
 	params := parameters{}
 
