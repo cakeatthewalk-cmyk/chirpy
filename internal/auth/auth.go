@@ -1,6 +1,9 @@
 package auth
 
 import (
+	"fmt"
+	"net/http"
+	"strings"
 	"time"
 
 	"github.com/alexedwards/argon2id"
@@ -57,4 +60,17 @@ func ValidateJWT(tokenString, tokenSecret string) (uuid.UUID, error) {
 	}
 
 	return u, nil
+}
+
+func GetBearerToken(headers http.Header) (string, error) {
+	BearerToken := headers.Get("Authorization")
+
+	if BearerToken == "" || len(BearerToken) <= 7 {
+		return "", fmt.Errorf("The authorization header does not exist or is not long enough!!")
+	}
+	BearerToken = BearerToken[7:]
+
+	BearerToken = strings.TrimSpace(BearerToken)
+
+	return BearerToken, nil
 }

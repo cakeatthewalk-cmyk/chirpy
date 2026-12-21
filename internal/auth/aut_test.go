@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"net/http"
 	"testing"
 	"time"
 
@@ -25,5 +26,20 @@ func TestValid(t *testing.T) {
 
 	if otherResult != userID {
 		t.Errorf("get fucked")
+	}
+}
+
+func TestGetBearerToken(t *testing.T) {
+	hdrs := http.Header{}
+	hdrs.Set("Authorization", "Bearer itsasecret")
+
+	BearerToken, err := GetBearerToken(hdrs)
+
+	if err != nil {
+		t.Fatalf("GetBearerToken did not work: %v", err)
+	}
+
+	if BearerToken != "itsasecret" {
+		t.Errorf("The token was wrong")
 	}
 }

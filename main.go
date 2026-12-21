@@ -23,6 +23,7 @@ type apiConfig struct {
 	fileserverHits atomic.Int32
 	Queries        *database.Queries
 	Platform       string
+	Secret         string
 }
 
 type chirp struct {
@@ -47,6 +48,7 @@ type User struct {
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 	Email     string    `json:"email"`
+	Token     string    `json:"token"`
 }
 
 func main() {
@@ -63,6 +65,7 @@ func main() {
 	}
 
 	cfg := apiConfig{}
+	cfg.Secret = os.Getenv("SECRET")
 	cfg.Queries = database.New(db)
 	cfg.Platform = os.Getenv("PLATFORM")
 	mux := http.NewServeMux()
@@ -156,44 +159,45 @@ func (cfg *apiConfig) handleRetrieveChirps(w http.ResponseWriter, req *http.Requ
 
 func (cfg *apiConfig) handleLogin(w http.ResponseWriter, req *http.Request) {
 	type parameters struct {
-		Email    string `json:"email"`
-		Password string `json:"password"`
+		Email            string `json:"email"`
+		Password         string `json:"password"`
+		ExpiresInSeconds int    `json:"expires_in_seconds"`
 	}
 	decoder := json.NewDecoder(req.Body)
 	params := parameters{}
 	err := decoder.Decode(&params)
 
 	if err != nil {
-		log.Println("1")
 		respondWithError(w, 401, "Incorrect email or password")
 		return
 	}
 
 	du, err := cfg.Queries.GetPassword(req.Context(), params.Email)
 	if err != nil {
-		log.Println("2")
 		respondWithError(w, 401, "Incorrect email or password")
 		return
 	}
-	log.Printf("%v\n%v\n", du.HashedPassword, params.Password)
-	hp, err := auth.HashPassword(params.Password)
-	if err != nil {
-		respondWithError(w, 403, "could not hash")
-		return
-	}
-	log.Printf("%v\n", hp)
+
 	ok, err := auth.CheckPasswordHash(params.Password, du.HashedPassword)
 	if err != nil {
-		log.Println("3")
 		respondWithError(w, 401, "Incorrect email or password")
 		return
 	}
 	if !ok {
-		log.Printf("%v\n", ok)
 		respondWithError(w, 401, "Incorrect email or password")
 		return
 	}
-	respondWithJSON(w, 200, User{ID: du.ID, CreatedAt: du.CreatedAt, UpdatedAt: du.UpdatedAt, Email: du.Email})
+
+	if params.ExpiresInSeconds <= 0 || params.ExpiresInSeconds > 3600 {
+		params.ExpiresInSeconds = 3600
+	}
+	tk, err := auth.MakeJWT(du.ID, cfg.Secret, time.Duration(params.ExpiresInSeconds)*time.Second)
+	if err != nil {
+		respondWithError(w, 500, "Could not create token")
+		return
+	}
+
+	respondWithJSON(w, 200, User{ID: du.ID, CreatedAt: du.CreatedAt, UpdatedAt: du.UpdatedAt, Email: du.Email, Token: tk})
 }
 
 func (cfg *apiConfig) handleAddUser(w http.ResponseWriter, req *http.Request) {
@@ -241,24 +245,39 @@ func (cfg *apiConfig) handleReset(w http.ResponseWriter, req *http.Request) {
 }
 
 func (cfg *apiConfig) handleSendChirp(w http.ResponseWriter, req *http.Request) {
-	decoder := json.NewDecoder(req.Body)
-	chirp := chirp{}
+	type parameters struct {
+		Body string `json:"body"`
+	}
+	token, err := auth.GetBearerToken(req.Header)
+	if err != nil {
+		respondWithError(w, 401, "Unauthorized")
+		return
+	}
 
-	err := decoder.Decode(&chirp)
+	userID, err := auth.ValidateJWT(token, cfg.Secret)
+	if err != nil {
+		respondWithError(w, 401, "Unauthorized")
+		return
+	}
+
+	decoder := json.NewDecoder(req.Body)
+	params := parameters{}
+
+	err = decoder.Decode(&params)
 
 	if err != nil {
 		respondWithError(w, 400, "Something went wrong")
 		return
 	}
 
-	if len(chirp.Body) > 140 {
+	if len(params.Body) > 140 {
 		respondWithError(w, 400, "Chirp is too long")
 		return
 	}
 
-	clean := ReplaceBadWords(chirp.Body)
+	clean := ReplaceBadWords(params.Body)
 
-	pars := database.CreateChirpParams{Body: clean, UserID: chirp.UserID}
+	pars := database.CreateChirpParams{Body: clean, UserID: userID}
 
 	c, err := cfg.Queries.CreateChirp(req.Context(), pars)
 	if err != nil {
@@ -267,10 +286,6 @@ func (cfg *apiConfig) handleSendChirp(w http.ResponseWriter, req *http.Request) 
 	}
 	chirpToWrite := CreatedChirp{ID: c.ID, CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt, Body: c.Body, UserID: c.UserID}
 	respondWithJSON(w, 201, chirpToWrite)
-	/* old stuff from validate
-	rv := returnVals{CleanedBody: ReplaceBadWords(chirp.Body)}
-
-	respondWithJSON(w, 200, rv)*/
 }
 
 func ReplaceBadWords(msg string) string {
