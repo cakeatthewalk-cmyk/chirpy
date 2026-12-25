@@ -14,3 +14,6 @@ select * from chirps order by created_at;
 
 -- name: GetSingleChirp :one
 select * from chirps where id = $1;
+
+-- name: DeleteChirp :exec
+delete from chirps where id = $1;

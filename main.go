@@ -70,6 +70,8 @@ func main() {
 	mux.HandleFunc("POST /api/login", cfg.handleLogin)
 	mux.HandleFunc("POST /api/refresh", cfg.handleRefresh)
 	mux.HandleFunc("POST /api/revoke", cfg.handleRevoke)
+	mux.HandleFunc("PUT /api/users", cfg.handleUpdateCredentials)
+	mux.HandleFunc("DELETE /api/chirps/{chirpID}", cfg.handleDeleteChirp)
 
 	hdl := http.StripPrefix("/app", cfg.middlewareMetricsInc(http.FileServer(http.Dir("."))))
 	mux.Handle("/app/", hdl)
@@ -90,6 +92,51 @@ func handleHealth(rw http.ResponseWriter, req *http.Request) {
 	rw.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	rw.WriteHeader(200)
 	rw.Write([]byte("OK"))
+}
+
+func (cfg *apiConfig) handleUpdateCredentials(w http.ResponseWriter, req *http.Request) {
+	type parameters struct {
+		Email    string `json:"email"`
+		Password string `json:"password"`
+	}
+	token, err := auth.GetBearerToken(req.Header)
+	if err != nil {
+		respondWithError(w, 401, err.Error())
+		return
+	}
+
+	decoder := json.NewDecoder(req.Body)
+	params := parameters{}
+	err = decoder.Decode(&params)
+	if err != nil {
+		respondWithError(w, 401, "Incorrect email or password")
+		return
+	}
+
+	userID, err := auth.ValidateJWT(token, cfg.Secret)
+	if err != nil {
+		respondWithError(w, 401, "Bad token")
+		return
+	}
+	hp, err := auth.HashPassword(params.Password)
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, "Problem hashing password")
+		return
+	}
+
+	UEParams := database.UpdateEmailAndPasswordParams{Email: params.Email, HashedPassword: hp, ID: userID}
+
+	err = cfg.Queries.UpdateEmailAndPassword(req.Context(), UEParams)
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, "Problem updating password")
+		return
+	}
+	user, err := cfg.Queries.GetUserFromID(req.Context(), userID)
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, "Problem finding user")
+		return
+	}
+	respondWithJSON(w, http.StatusOK, User{ID: user.ID, CreatedAt: user.CreatedAt, UpdatedAt: user.UpdatedAt, Email: user.Email})
 }
 
 func (cfg *apiConfig) handleRevoke(w http.ResponseWriter, req *http.Request) {
@@ -333,6 +380,47 @@ func (cfg *apiConfig) handleSendChirp(w http.ResponseWriter, req *http.Request) 
 	}
 	chirpToWrite := CreatedChirp{ID: c.ID, CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt, Body: c.Body, UserID: c.UserID}
 	respondWithJSON(w, 201, chirpToWrite)
+}
+
+func (cfg *apiConfig) handleDeleteChirp(w http.ResponseWriter, req *http.Request) {
+	token, err := auth.GetBearerToken(req.Header)
+
+	if err != nil {
+		respondWithError(w, 401, err.Error())
+		return
+	}
+
+	userID, err := auth.ValidateJWT(token, cfg.Secret)
+	if err != nil {
+		respondWithError(w, 401, "Bad token")
+		return
+	}
+
+	chirpIDstring := req.PathValue("chirpID")
+
+	chirpID, err := uuid.Parse(chirpIDstring)
+	if err != nil {
+		respondWithError(w, 400, "invalid request")
+		return
+	}
+
+	dc, err := cfg.Queries.GetSingleChirp(req.Context(), chirpID)
+	if err != nil {
+		respondWithError(w, 404, "chirp not found")
+		return
+	}
+
+	if dc.UserID != userID {
+		respondWithError(w, http.StatusForbidden, "Not your chirp to delete")
+		return
+	}
+
+	err = cfg.Queries.DeleteChirp(req.Context(), chirpID)
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func ReplaceBadWords(msg string) string {

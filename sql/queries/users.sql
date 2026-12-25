@@ -11,3 +11,9 @@ returning *;
 
 -- name: GetPassword :one
 select * from users where email = $1;
+
+-- name: GetUserFromID :one
+select * from users where id = $1;
+
+-- name: UpdateEmailAndPassword :exec
+update users set email = $1, hashed_password = $2 where id = $3;
