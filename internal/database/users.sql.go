@@ -20,7 +20,7 @@ values (
     $1,
     $2
 )
-returning id, created_at, updated_at, email, hashed_password
+returning id, created_at, updated_at, email, hashed_password, is_chirpy_red
 `
 
 type CreateUserParams struct {
@@ -37,12 +37,13 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		&i.UpdatedAt,
 		&i.Email,
 		&i.HashedPassword,
+		&i.IsChirpyRed,
 	)
 	return i, err
 }
 
 const getPassword = `-- name: GetPassword :one
-select id, created_at, updated_at, email, hashed_password from users where email = $1
+select id, created_at, updated_at, email, hashed_password, is_chirpy_red from users where email = $1
 `
 
 func (q *Queries) GetPassword(ctx context.Context, email string) (User, error) {
@@ -54,12 +55,13 @@ func (q *Queries) GetPassword(ctx context.Context, email string) (User, error) {
 		&i.UpdatedAt,
 		&i.Email,
 		&i.HashedPassword,
+		&i.IsChirpyRed,
 	)
 	return i, err
 }
 
 const getUserFromID = `-- name: GetUserFromID :one
-select id, created_at, updated_at, email, hashed_password from users where id = $1
+select id, created_at, updated_at, email, hashed_password, is_chirpy_red from users where id = $1
 `
 
 func (q *Queries) GetUserFromID(ctx context.Context, id uuid.UUID) (User, error) {
@@ -71,6 +73,7 @@ func (q *Queries) GetUserFromID(ctx context.Context, id uuid.UUID) (User, error)
 		&i.UpdatedAt,
 		&i.Email,
 		&i.HashedPassword,
+		&i.IsChirpyRed,
 	)
 	return i, err
 }
@@ -87,5 +90,14 @@ type UpdateEmailAndPasswordParams struct {
 
 func (q *Queries) UpdateEmailAndPassword(ctx context.Context, arg UpdateEmailAndPasswordParams) error {
 	_, err := q.db.ExecContext(ctx, updateEmailAndPassword, arg.Email, arg.HashedPassword, arg.ID)
+	return err
+}
+
+const upgradeToChirpyRed = `-- name: UpgradeToChirpyRed :exec
+update users set is_chirpy_red = true where id = $1
+`
+
+func (q *Queries) UpgradeToChirpyRed(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.ExecContext(ctx, upgradeToChirpyRed, id)
 	return err
 }

@@ -84,3 +84,16 @@ func MakeRefreshToken() string {
 	encoded := hex.EncodeToString(randomData)
 	return encoded
 }
+
+func GetAPIKey(headers http.Header) (string, error) {
+	APIKey := headers.Get("Authorization")
+
+	if APIKey == "" || len(APIKey) <= 7 {
+		return "", fmt.Errorf("The authorization header does not exist or is not long enough!!")
+	}
+	APIKey = APIKey[7:]
+
+	APIKey = strings.TrimSpace(APIKey)
+
+	return APIKey, nil
+}

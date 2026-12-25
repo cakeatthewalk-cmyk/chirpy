@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"log"
 	"net/http"
 	"testing"
 	"time"
@@ -40,6 +41,21 @@ func TestGetBearerToken(t *testing.T) {
 	}
 
 	if BearerToken != "itsasecret" {
+		t.Errorf("The token was wrong")
+	}
+}
+
+func TestGETAPIKey(t *testing.T) {
+	hdrs := http.Header{}
+	hdrs.Set("Authorization", "APIKey itsakey")
+
+	APIKey, err := GetAPIKey(hdrs)
+
+	if err != nil {
+		t.Fatalf("GetBearerToken did not work: %v", err)
+	}
+	log.Printf("%v", APIKey)
+	if APIKey != "itsakey" {
 		t.Errorf("The token was wrong")
 	}
 }

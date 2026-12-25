@@ -3,6 +3,7 @@ package main
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -35,10 +36,11 @@ type CreatedChirp struct {
 }
 
 type User struct {
-	ID        uuid.UUID `json:"id"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
-	Email     string    `json:"email"`
+	ID          uuid.UUID `json:"id"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+	Email       string    `json:"email"`
+	IsChirpyRed bool      `json:"is_chirpy_red"`
 }
 
 func main() {
@@ -72,6 +74,7 @@ func main() {
 	mux.HandleFunc("POST /api/revoke", cfg.handleRevoke)
 	mux.HandleFunc("PUT /api/users", cfg.handleUpdateCredentials)
 	mux.HandleFunc("DELETE /api/chirps/{chirpID}", cfg.handleDeleteChirp)
+	mux.HandleFunc("POST /api/polka/webhooks", cfg.HandlePolkaPost)
 
 	hdl := http.StripPrefix("/app", cfg.middlewareMetricsInc(http.FileServer(http.Dir("."))))
 	mux.Handle("/app/", hdl)
@@ -288,7 +291,7 @@ func (cfg *apiConfig) handleLogin(w http.ResponseWriter, req *http.Request) {
 		w,
 		200,
 		response{
-			User:         User{ID: du.ID, CreatedAt: du.CreatedAt, UpdatedAt: du.UpdatedAt, Email: du.Email},
+			User:         User{ID: du.ID, CreatedAt: du.CreatedAt, UpdatedAt: du.UpdatedAt, Email: du.Email, IsChirpyRed: du.IsChirpyRed},
 			Token:        tk,
 			RefreshToken: rt.Token})
 }
@@ -318,7 +321,7 @@ func (cfg *apiConfig) handleAddUser(w http.ResponseWriter, req *http.Request) {
 		respondWithError(w, 500, "something went wrong")
 		return
 	}
-	MyUser := User{ID: uuid.UUID(user.ID), CreatedAt: user.CreatedAt, UpdatedAt: user.UpdatedAt, Email: user.Email}
+	MyUser := User{ID: uuid.UUID(user.ID), CreatedAt: user.CreatedAt, UpdatedAt: user.UpdatedAt, Email: user.Email, IsChirpyRed: user.IsChirpyRed}
 	respondWithJSON(w, 201, MyUser)
 }
 
@@ -416,6 +419,63 @@ func (cfg *apiConfig) handleDeleteChirp(w http.ResponseWriter, req *http.Request
 	}
 
 	err = cfg.Queries.DeleteChirp(req.Context(), chirpID)
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (cfg *apiConfig) HandlePolkaPost(w http.ResponseWriter, req *http.Request) {
+	type data struct {
+		UserID uuid.UUID `json:"user_id"`
+	}
+
+	type parameters struct {
+		Event string `json:"event"`
+		Data  data   `json:"data"`
+	}
+
+	key, err := auth.GetAPIKey(req.Header)
+	if err != nil {
+		respondWithError(w, http.StatusUnauthorized, "No key present")
+		return
+	}
+
+	secretKey := os.Getenv("POLKA_KEY")
+	if key != secretKey {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+
+	decoder := json.NewDecoder(req.Body)
+	params := parameters{}
+
+	err = decoder.Decode(&params)
+
+	if err != nil {
+		respondWithError(w, http.StatusBadRequest, "Something went wrong")
+		return
+	}
+
+	if params.Event != "user.upgraded" {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+
+	_, err = cfg.Queries.GetUserFromID(req.Context(), params.Data.UserID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			respondWithError(w, http.StatusNotFound, "User not found")
+			return
+		} else {
+			respondWithError(w, http.StatusInternalServerError, "Problem getting the user")
+			return
+		}
+
+	}
+
+	err = cfg.Queries.UpgradeToChirpyRed(req.Context(), params.Data.UserID)
 	if err != nil {
 		respondWithError(w, http.StatusInternalServerError, err.Error())
 		return
