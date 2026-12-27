@@ -12,6 +12,9 @@ returning *;
 -- name: RetrieveAllChirps :many
 select * from chirps order by created_at;
 
+-- name: RetrieveChirpsByAuthor :many
+select * from chirps where user_id = $1 order by created_at;
+
 -- name: GetSingleChirp :one
 select * from chirps where id = $1;
 

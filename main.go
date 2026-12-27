@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"sort"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -67,7 +68,7 @@ func main() {
 	mux.HandleFunc("POST /admin/reset", cfg.handleReset)
 	mux.HandleFunc("POST /api/users", cfg.handleAddUser)
 	mux.HandleFunc("POST /api/chirps", cfg.handleSendChirp)
-	mux.HandleFunc("GET /api/chirps", cfg.handleRetrieveChirps)
+	mux.HandleFunc("GET /api/chirps/", cfg.handleRetrieveChirps)
 	mux.HandleFunc("GET /api/chirps/{chirpID}", cfg.handleGetSingleChirp)
 	mux.HandleFunc("POST /api/login", cfg.handleLogin)
 	mux.HandleFunc("POST /api/refresh", cfg.handleRefresh)
@@ -216,17 +217,41 @@ func (cfg *apiConfig) handleGetSingleChirp(w http.ResponseWriter, req *http.Requ
 }
 
 func (cfg *apiConfig) handleRetrieveChirps(w http.ResponseWriter, req *http.Request) {
-	chirps := []CreatedChirp{}
-
-	dchirps, err := cfg.Queries.RetrieveAllChirps(req.Context())
-	if err != nil {
-		respondWithError(w, 500, "update me")
-		return
+	AuthorID := req.URL.Query().Get("author_id")
+	Sort := req.URL.Query().Get("sort")
+	type chirp struct {
+		ID        uuid.UUID `json:"id"`
+		CreatedAt time.Time `json:"created_at"`
+		UpdatedAt time.Time `json:"updated_at"`
+		Body      string    `json:"body"`
+		UserID    uuid.UUID `json:"user_id"`
+	}
+	log.Printf("%v\n", AuthorID)
+	chirps := []chirp{}
+	dchirps := []database.Chirp{}
+	var err error
+	if AuthorID == "" {
+		dchirps, err = cfg.Queries.RetrieveAllChirps(req.Context())
+		if err != nil {
+			respondWithError(w, 500, "update me")
+			return
+		}
+	} else {
+		userID, err := uuid.Parse(AuthorID)
+		if err != nil {
+			respondWithError(w, http.StatusBadRequest, "could not parse author")
+			return
+		}
+		dchirps, err = cfg.Queries.RetrieveChirpsByAuthor(req.Context(), userID)
+		if err != nil {
+			respondWithError(w, http.StatusBadRequest, "could not retrieve chirps")
+			return
+		}
 	}
 
 	for _, dc := range dchirps {
 		chirps = append(chirps,
-			CreatedChirp{
+			chirp{
 				ID:        dc.ID,
 				CreatedAt: dc.CreatedAt,
 				UpdatedAt: dc.UpdatedAt,
@@ -234,7 +259,14 @@ func (cfg *apiConfig) handleRetrieveChirps(w http.ResponseWriter, req *http.Requ
 				UserID:    dc.UserID,
 			})
 	}
-
+	sort.Slice(chirps, func(i, j int) bool {
+		if Sort == "desc" {
+			return chirps[i].CreatedAt.After(chirps[j].CreatedAt)
+		} else {
+			return chirps[i].CreatedAt.Before(chirps[j].CreatedAt)
+		}
+	},
+	)
 	respondWithJSON(w, 200, chirps)
 }
 
